@@ -432,19 +432,21 @@ local InlinePreview = Component.define({
 			if s.image and s.image.doc then
 				if s.wrapped_find and s.image.doc.find == s.wrapped_find then
 					s.image.doc.find = s.original_find
+					s.original_find, s.wrapped_find = nil, nil
 				end
 				if s.wrapped_img and s.image.doc._img == s.wrapped_img then
 					s.image.doc._img = s.original_img
+					s.original_img, s.wrapped_img = nil, nil
 				end
 			end
-			s.original_find, s.wrapped_find = nil, nil
-			s.original_img, s.wrapped_img = nil, nil
 		end,
 
 		configure = function(self, renderer, opts, root, backend)
 			local s = self.state
 			if s.image ~= backend then
 				self:stop()
+				s.original_find, s.wrapped_find = nil, nil
+				s.original_img, s.wrapped_img = nil, nil
 			end
 			s.plugin, s.options, s.plugin_dir, s.image = renderer, opts, root, backend
 			if not opts.snacks then

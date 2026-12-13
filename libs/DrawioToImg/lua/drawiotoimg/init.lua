@@ -138,8 +138,9 @@ function M.setup(opts)
 			group = group,
 			pattern = { "*.drawio", "*.svg" },
 			callback = function(ev)
-				if M.supported(ev.file) then
-					M.render(ev.file)
+				local file = vim.fs.normalize(vim.fn.fnamemodify(ev.file, ":p"))
+				if M.supported(file) then
+					M.render(file)
 				end
 			end,
 		})

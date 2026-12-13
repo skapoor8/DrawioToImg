@@ -40,7 +40,7 @@ function M.supported(path)
 		or path:match("%.drawio%.svg$") ~= nil
 		or (
 			path:match("%.svg$") ~= nil
-			and path:match("/diagrams/") ~= nil
+			and (path:match("/diagrams/") ~= nil or path:match("^diagrams/") ~= nil)
 			and vim.fn.filereadable((path:gsub("%.svg$", ".mmd"))) == 0
 		)
 end
@@ -97,7 +97,7 @@ function M.svg_dimensions(svg_text)
 end
 
 function M.scale_for_source(ext, source_text, settings)
-	if ext == ".svg" and source_text then
+	if (ext == ".svg" or ext == ".drawio.svg") and source_text then
 		local width, height = M.svg_dimensions(source_text)
 		return png.scale(width, height, settings.scale, settings.max_png_rgba, settings.max_png_dimension)
 	end

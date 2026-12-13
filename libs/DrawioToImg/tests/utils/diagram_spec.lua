@@ -25,6 +25,7 @@ bdd.describe("Given Draw.io and SVG diagram path and CLI helpers", function()
 		assert(diagram.supported(temp .. "/any.drawio"))
 		assert(diagram.supported(temp .. "/any.drawio.svg"))
 		assert(diagram.supported(temp .. "/diagrams/plain.svg"))
+		assert(diagram.supported("diagrams/plain.svg"))
 		assert(not diagram.supported(temp .. "/diagrams/mermaid.svg"))
 		assert(not diagram.supported(temp .. "/outside.svg"))
 		assert(not diagram.supported(temp .. "/readme.md"))
@@ -65,11 +66,16 @@ bdd.describe("Given Draw.io and SVG diagram path and CLI helpers", function()
 			-- Act
 			local small = diagram.scale_for_source(".svg", '<svg width="40" height="20"></svg>', settings)
 			local huge = diagram.scale_for_source(".svg", '<svg width="4000" height="4000"></svg>', settings)
+			local huge_drawio_svg =
+				diagram.scale_for_source(".drawio.svg", '<svg width="4000" height="4000"></svg>', settings)
+			local plain_drawio_svg = diagram.scale_for_source(".drawio.svg", "<mxfile/>", settings)
 			local drawio = diagram.scale_for_source(".drawio", "<mxfile/>", settings)
 
 			-- Assert
 			assert(small == 2)
 			assert(huge <= 0.25 and huge >= 0.1)
+			assert(huge_drawio_svg <= 0.25 and huge_drawio_svg >= 0.1)
+			assert(plain_drawio_svg == 2)
 			assert(drawio == 2)
 		end
 	)

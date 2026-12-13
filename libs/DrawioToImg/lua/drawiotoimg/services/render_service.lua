@@ -39,7 +39,9 @@ local function execute_job(self, job, finish)
 		local input = temp .. "/source" .. ext
 		assert(uv.fs_copyfile(job.path, input))
 		local png = temp .. "/output.png"
-		local scale = ext == ".svg" and diagram.scale_for_source(ext, read_text(input), settings) or settings.scale
+		local scale = (ext == ".svg" or ext == ".drawio.svg")
+				and diagram.scale_for_source(ext, read_text(input), settings)
+			or settings.scale
 		local args = diagram.build_args(ext, settings, input, png, scale)
 		system(args, { text = true, timeout = settings.timeout }, function(result)
 			vim.schedule(function()

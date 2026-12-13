@@ -244,4 +244,49 @@ bdd.describe("Given InlinePreview viewport windowing, per-block diffing, _img by
 			assert(#filtered == 1 and filtered[1].id == "live")
 		end
 	)
+
+	bdd.it(
+		"when toggling snacks off and back on while another plugin wraps doc.find and doc._img, then wrappers do not stack",
+		function()
+			-- Arrange
+			local on_opts = config.merge(nil, { snacks = true, inline_svg = true })
+			local off_opts = config.merge(nil, { snacks = false, inline_svg = true })
+			local renderer = make_renderer(on_opts)
+			preview:configure(renderer, on_opts, ".", backend)
+			local inner_find = backend.doc.find
+			local inner_img = backend.doc._img
+			local external_find_calls, external_img_calls = 0, 0
+			local external_find = function(...)
+				external_find_calls = external_find_calls + 1
+				return inner_find(...)
+			end
+			local external_img = function(...)
+				external_img_calls = external_img_calls + 1
+				return inner_img(...)
+			end
+			backend.doc.find = external_find
+			backend.doc._img = external_img
+
+			-- Act: disable then re-enable snacks on the same backend
+			preview:configure(renderer, off_opts, ".", backend)
+			preview:configure(renderer, on_opts, ".", backend)
+			backend.doc.find(buf, function() end)
+			backend.doc._img({
+				buf = buf,
+				lang = "markdown",
+				meta = { ["image.type"] = "image" },
+				pos = { node = {
+					range = function()
+						return 0, 0, 0, 0, 5, 0
+					end,
+				}, meta = {} },
+			})
+
+			-- Assert
+			assert(backend.doc.find == external_find)
+			assert(backend.doc._img == external_img)
+			assert(external_find_calls == 1)
+			assert(external_img_calls == 1)
+		end
+	)
 end)
