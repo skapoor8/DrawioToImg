@@ -8,3 +8,68 @@ _.path = ["{{config_root}}/bin"]
 
 [monorepo]
 config_roots = ["apps/*", "libs/*"]
+
+[tasks."e2e:install"]
+description = "Install E2E test dependencies"
+dir = "{{config_root}}/e2e"
+run = "pnpm install --frozen-lockfile || pnpm install"
+
+[tasks."e2e:typecheck"]
+description = "Typecheck E2E test suite"
+dir = "{{config_root}}/e2e"
+run = "pnpm run typecheck"
+
+[tasks."e2e:test"]
+description = "Run embedded-Neovim TypeScript E2E suite"
+dir = "{{config_root}}/e2e"
+run = '''
+IM_DIR="$(mise -C "{{config_root}}/libs/DrawioToImg" where imagemagick 2>/dev/null || true)"
+if [ -n "$IM_DIR" ] && [ -x "$IM_DIR/bin/rsvg-convert" ]; then export RSVG_CONVERT="$IM_DIR/bin/rsvg-convert"; fi
+pnpm run test
+'''
+
+[tasks."install:local"]
+description = "Switch lazy.nvim to load DrawioToImg from this local checkout"
+run = """
+set -euo pipefail
+TARGET="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/DrawioToImg"
+BACKUP="${TARGET}.remote-backup"
+if [ -L "$TARGET" ]; then
+  rm "$TARGET"
+fi
+if [ -e "$BACKUP" ] && [ ! -e "$TARGET" ]; then
+  mv "$BACKUP" "$TARGET"
+fi
+OVERRIDE="${XDG_CONFIG_HOME:-$HOME/.config}/nvim/lua/plugins/zzz-drawiotoimg-local.lua"
+mkdir -p "$(dirname "$OVERRIDE")"
+cat > "$OVERRIDE" <<'EOF'
+return {
+  {
+    "skapoor8/DrawioToImg",
+    name = "DrawioToImg",
+    dir = "{{config_root}}",
+  },
+}
+EOF
+echo "Wrote local lazy.nvim override: $OVERRIDE -> {{config_root}}"
+echo "Restart Neovim to load the local DrawioToImg build."
+"""
+
+[tasks."install:latest"]
+description = "Remove local lazy.nvim override and sync latest remote DrawioToImg"
+run = """
+set -euo pipefail
+TARGET="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/DrawioToImg"
+BACKUP="${TARGET}.remote-backup"
+if [ -L "$TARGET" ]; then
+  rm "$TARGET"
+fi
+if [ -e "$BACKUP" ] && [ ! -e "$TARGET" ]; then
+  mv "$BACKUP" "$TARGET"
+fi
+OVERRIDE="${XDG_CONFIG_HOME:-$HOME/.config}/nvim/lua/plugins/zzz-drawiotoimg-local.lua"
+rm -f "$OVERRIDE"
+nvim --headless "+Lazy! sync DrawioToImg" +qa
+echo "Removed local override and synced latest remote DrawioToImg."
+echo "Restart Neovim to load the remote build."
+"""

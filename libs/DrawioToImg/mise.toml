@@ -5,7 +5,14 @@ stylua = "2.1.0"
 
 [tasks.install]
 description = "Install project dependencies"
-run = 'rsvg-convert --version'
+run = '''
+IM_DIR="$(mise where imagemagick 2>/dev/null || true)"
+if [ -n "$IM_DIR" ] && [ -x "$IM_DIR/bin/rsvg-convert" ]; then
+  export PATH="$IM_DIR/bin:$PATH"
+  export RSVG_CONVERT="$IM_DIR/bin/rsvg-convert"
+fi
+"${RSVG_CONVERT:-rsvg-convert}" --version
+'''
 
 [tasks.build]
 description = "Run the build contract"
@@ -15,9 +22,20 @@ run = 'nvim --headless -u NONE -l tests/syntax.lua'
 description = "Run the clean contract"
 run = 'echo "DrawioToImg: clean"'
 
+[tasks.unit]
+description = "Run headless Lua BDD unit and integration specs"
+run = 'nvim --headless -u NONE -l tests/run.lua'
+
 [tasks.test]
 description = "Run the test contract"
-run = 'nvim --headless -u NONE -l tests/smoke.lua'
+run = '''
+IM_DIR="$(mise where imagemagick 2>/dev/null || true)"
+if [ -n "$IM_DIR" ] && [ -x "$IM_DIR/bin/rsvg-convert" ]; then
+  export PATH="$IM_DIR/bin:$PATH"
+  export RSVG_CONVERT="$IM_DIR/bin/rsvg-convert"
+fi
+nvim --headless -u NONE -l tests/smoke.lua
+'''
 
 [tasks.lint]
 description = "Run the lint contract"

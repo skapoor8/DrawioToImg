@@ -90,12 +90,13 @@ Use either Markdown image links or ordinary links:
 
 Keep only one editable source for each base name: `architecture.drawio` and `architecture.drawio.svg` intentionally share their PNG. Commit the generated PNG when readers outside Neovim need it, and link directly to that PNG for portable Markdown. A `.drawio` link itself does not become an image in GitHub's Markdown renderer.
 
-Rendering runs in the background, one diagram at a time. Saving an active diagram queues another render. Failed commands preserve the previous PNG. Draw.io exports the first page, preserving the source diagram's colors; no automatic light/dark recoloring is applied.
+Rendering runs in the background with bounded parallel workers (`max_concurrency`, default `3`). Saving an active diagram queues another render. Output PNGs are validated (IHDR signature and positive dimensions), staged beside the destination, backed up, and atomically renamed so failed commands always preserve the previous PNG. Draw.io exports the first page, preserving the source diagram's colors; no automatic light/dark recoloring is applied.
 
 The plugin provides these commands:
 
 - `:DrawioToImg [file]` renders the current file or a selected `.drawio`/`.svg` file.
 - `:DrawioToImgAll [directory]` renders supported diagrams below a selected directory, the Git root, or the current directory. It skips `.git`, `node_modules`, `target`, `.cache`, and symbolic links.
+- `:DrawioToImgError` opens a focusable, selectable floating window with the full error text for the inline diagram error at or nearest the cursor.
 
 ## Inline SVG and Draw.io blocks
 
@@ -122,7 +123,13 @@ If you explicitly want top-level `svg` and `drawio` fences to become previews, s
 
 Raw SVG supports both multiline and single-line elements. Start the opening `<svg>` tag on its own line, optionally indented up to three spaces. XML declarations outside the element are not part of the preview. Examples inside other code fences, lists, and block quotes remain source. Image links inside fenced Markdown examples also stay as code.
 
-For raw SVG (and fenced diagrams when opted in), the PNG visually replaces the source in normal mode. Enter Insert mode inside it to edit the source; return to normal mode to restore the preview. Inline images live in Neovim's cache. No links or generated files are inserted into Markdown. Inline detection does not require Treesitter.
+For raw SVG (and fenced diagrams when opted in), the PNG visually replaces the source in normal mode. Enter Insert mode inside a block to edit its source; return to normal mode to restore the preview. Only the edited block toggles while untouched sibling blocks stay mounted. Opening Markdown, scrolling, editing, external reloads (`FileChangedShellPost`, `FocusGained`, or `require("drawiotoimg").refresh()`), and colorscheme or `background` changes refresh previews without a command. Inline images live in Neovim's configuration-aware cache (`stdpath("cache") .. "/drawiotoimg/inline"`). No links or generated files are inserted into Markdown. Inline detection does not require Treesitter.
+
+To stay responsive and avoid exhausting terminal or Snacks image storage on multi-diagram documents, inline previews window active placements to the visible viewport (plus a margin updated on `WinScrolled`), unmount off-screen blocks, prioritize visible diagrams at the front of the parallel render queue, clamp SVG zoom using tighter inline limits (`inline_max_png_rgba` and `inline_max_png_dimension`), and bypass `Snacks.image.doc._img` for owned blocks and fenced examples so Snacks does not write duplicate cache files to disk. Failed inline renders stay silent (no notification toasts), display formatted `DrawioToImgError` virtual lines without concealing the source, and publish the full error as a Neovim diagnostic (selectable via `vim.diagnostic.open_float()`, `<leader>cd`, or `:DrawioToImgError`). Failed linked renders back off until the source file changes on disk so focus or scroll refreshes do not spam error toasts.
+
+An optional `inline_source_visible(buf, first, last)` callback controls visibility for each block. The block line numbers are one-based and inclusive. Return `true` to show source, `false` to show the preview, or `nil` to use the default editing policy.
+
+Unchanged refreshes preserve image placements and virtual rows. On Neovim 0.11.4 and later, buffers showing inline diagrams install a local scroll guard for `Ctrl-Y` and upward mouse scrolling to work around Neovim's [conceal/virtual-line upward scrolling bug](https://github.com/neovim/neovim/issues/42317). Existing user mappings stay intact, Snacks scroll animations pause only while inline previews are mounted, and previous settings return when previews close.
 
 Plain SVG uses librsvg: browser-only SVG features such as HTML `foreignObject` labels may render differently. Keep editable Draw.io SVGs named `.drawio.svg` so they use the Draw.io exporter, which retains those labels. Inline SVG should be self-contained; relative external resources are not copied into its cache directory.
 
@@ -130,7 +137,7 @@ Plain SVG uses librsvg: browser-only SVG features such as HTML `foreignObject` l
 
 DrawioToImg detects Snacks and configures image previews automatically. No resolver configuration is needed. Set `snacks = false` to disable automatic integration.
 
-Snacks displays the generated PNG in place of the link. The source document stays intact. Existing Snacks resolvers, including MmdToImg, remain available for other images. SVG files with a sibling `.mmd` source stay with MmdToImg for themed previews. Ordinary link detection uses the Markdown-inline Treesitter parser; image links use Snacks' normal detection. Spaces in destinations can use Markdown angle brackets or URL encoding.
+Snacks displays the generated PNG in place of the link via bounded, idempotent versioned cache symlinks. The source document stays intact. Existing Snacks resolvers, including MmdToImg, remain available for other images. SVG files with a sibling `.mmd` source stay with MmdToImg for themed previews. Ordinary link detection uses the Markdown-inline Treesitter parser; image links use Snacks' normal detection. Spaces in destinations can use Markdown angle brackets or URL encoding.
 
 ## Configuration
 
@@ -143,6 +150,11 @@ require("drawiotoimg").setup({
   inline_svg = true, -- preview raw SVG outside code fences
   inline_fences = false, -- opt in to rendering svg/drawio fences
   scale = 2,
+  max_png_rgba = 12 * 1024 * 1024,
+  max_png_dimension = 2400,
+  inline_max_png_rgba = 4 * 1024 * 1024,
+  inline_max_png_dimension = 1600,
+  max_concurrency = 3,
   timeout = 120000, -- milliseconds per export
   -- inline_source_visible = function(buf, first, last)
   --   return nil -- true: source; false: preview; nil: default editing policy
@@ -150,11 +162,19 @@ require("drawiotoimg").setup({
 })
 ```
 
-Use an executable path for a custom command, including paths with spaces. Arguments are passed separately, without a shell. Set `snacks = false` for export-only use, or `inline_svg = false` to retain link previews without inline replacements. The source visibility callback uses one-based inclusive line numbers, matching MmdToImg.
+Use an executable path for a custom command, including paths with spaces. Arguments are passed separately, without a shell. `scale` sets the PNG zoom/scale multiplier. `max_png_rgba` and `max_png_dimension` clamp SVG exports for standalone renders, while `inline_max_png_rgba` and `inline_max_png_dimension` apply tighter terminal-safe limits to inline previews. `max_concurrency` sets the maximum number of parallel render workers. Set `snacks = false` for export-only use, or `inline_svg = false` to retain link previews and example-fence filtering without inline replacements. The source visibility callback uses one-based inclusive line numbers, matching MmdToImg.
 
 ## Development
 
-The implementation, queries, tests, documentation, and development tools live in `libs/DrawioToImg`. The root `doc` symlink exposes `libs/DrawioToImg/docs` to Neovim's help system. Run `:helptags ALL` once after a manual installation, then open `:help drawiotoimg.txt`. Use Mise 2026.10.15 or later to install the locked tool dependencies. Install the tools and run the checks:
+The plugin lives in `libs/DrawioToImg` with strict one-way Lua module layers:
+
+- `lua/drawiotoimg/config.lua`: configuration defaults, validation, and directory exclusions.
+- `lua/drawiotoimg/utils/`: pure stateless helpers (`diagram.lua`, `fence.lua`, `outputs.lua`, `png.lua`, `resolver.lua`).
+- `lua/drawiotoimg/services/`: `Service.define` stateful workers (`service.lua`, `render_service.lua`, `snacks_service.lua`), with zero `ui/` imports and zero `vim.notify` calls.
+- `lua/drawiotoimg/ui/`: `Component.define` per-buffer UI lifecycle components (`component.lua`, `inline_preview.lua`, `inline_view.lua`, `scroll_guard.lua`), with zero `services/` imports.
+- `lua/drawiotoimg/init.lua`: thin public API facade, user commands, autocmds, `vim.notify`, and dependency wiring.
+
+Embedded-Neovim TypeScript E2E journeys live in `e2e/`. The root `doc` symlink exposes `libs/DrawioToImg/docs` to Neovim's help system. Run `:helptags ALL` once after a manual installation, then open `:help drawiotoimg.txt`. Use Mise 2026.10.15 or later to install the locked tool dependencies. Install the tools and run the checks:
 
 ```sh
 mise trust
@@ -162,10 +182,16 @@ mise -C libs/DrawioToImg install --locked
 mise run //libs/DrawioToImg:install
 mise run //libs/DrawioToImg:build
 mise run //libs/DrawioToImg:lint
+mise run //libs/DrawioToImg:unit
 mise run //libs/DrawioToImg:test
+mise run e2e:install
+mise run e2e:typecheck
+mise run e2e:test
 ```
 
-The tests use real librsvg conversion and a stub for the Draw.io Desktop executable. They cover CLI arguments, paths with spaces, PNG output, rollback, scan exclusions, link resolution, inline parsing, editor events, source editing, stable placements, and disabling previews. Set `RSVG_CONVERT=/path/to/rsvg-convert` to select a local test binary. Premise runs the checks using the tool versions declared in the library's `mise.toml`. Draw.io Desktop remains an external prerequisite for rendering editable diagrams. The plugin installs from Git and requires no uploaded release artifacts.
+To test a local checkout in your own Neovim configuration without editing your plugin spec manually, run `mise run install:local` (and `mise run install:latest` to switch back to the remote release).
+
+The Lua BDD and TypeScript E2E test suites enforce static import boundaries and cover real librsvg conversion, stub Draw.io CLI argument boundaries, paths with spaces, SVG scale clamping, atomic PNG rollback, scan exclusions, link resolution, bounded cache symlinks, viewport-windowed inline previews, per-block Insert diffing, parallel priority scheduling, external reloads, `Snacks.image.doc._img` bypass, inline error recovery, and upward scroll guards. Set `RSVG_CONVERT=/path/to/rsvg-convert` to select a local test binary. Premise runs the library checks using the tool versions declared in `libs/DrawioToImg/mise.toml`. Draw.io Desktop remains an external prerequisite for rendering editable diagrams. The plugin installs from Git and requires no uploaded release artifacts.
 
 ## License
 
