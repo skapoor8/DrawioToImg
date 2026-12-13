@@ -1,7 +1,8 @@
 -- Run from libs/DrawioToImg: nvim --headless -u NONE -l tests/smoke.lua
-vim.opt.runtimepath:prepend(vim.fn.getcwd())
+vim.opt.runtimepath:prepend(vim.uv.cwd())
 local plugin = require("drawiotoimg")
-local inline = require("drawiotoimg.inline")
+dofile("tests/run.lua")
+
 local temp = vim.fn.tempname()
 vim.fn.mkdir(temp .. "/diagrams", "p")
 local svg =
@@ -23,11 +24,10 @@ local function render(path, settings)
 	return err
 end
 local function png(path)
-	local f = assert(io.open(path, "rb"))
-	local bytes = f:read(8)
-	f:close()
-	assert(bytes == "\137PNG\13\10\26\10", path)
+	local valid, width, height = plugin.utils.png.valid_png(path)
+	assert(valid and width > 0 and height > 0, path)
 end
+
 local ok, err = xpcall(function()
 	plugin.setup({ snacks = false, svg_command = os.getenv("RSVG_CONVERT") or "rsvg-convert" })
 	write(temp .. "/diagrams/test.svg", svg)
@@ -38,6 +38,7 @@ local ok, err = xpcall(function()
 	assert(not plugin.resolve(temp .. "/README.md", "other.svg"))
 	assert(plugin.output("foo.drawio") == "foo.drawio.png")
 	assert(plugin.output("foo.drawio.svg") == "foo.drawio.png")
+
 	-- Fake only the unavailable desktop executable. Verify argument boundaries and source snapshot.
 	local fake = temp .. "/fake drawio"
 	write(
@@ -52,6 +53,8 @@ local ok, err = xpcall(function()
 		assert(not render(path))
 		png(plugin.output(path))
 	end
+
+	-- Atomic failure rollback preserves previous PNG.
 	local old = table.concat(vim.fn.readfile(temp .. "/diagrams/test.png", "b"), "\n")
 	local settings = plugin.settings()
 	settings.svg_command = "/usr/bin/false"
@@ -60,25 +63,18 @@ local ok, err = xpcall(function()
 	assert(render(temp .. "/diagrams/test.svg", settings))
 	vim.notify = notify
 	assert(old == table.concat(vim.fn.readfile(temp .. "/diagrams/test.png", "b"), "\n"), "failure overwrote output")
-	local blocks =
-		inline.blocks({ "```text", svg, "```", "```svg", svg, "```", svg, "~~~drawio", "<mxfile/>", "~~~" }, true)
-	assert(#blocks == 3 and blocks[1].fenced and not blocks[2].fenced and blocks[3].ext == ".drawio")
-	assert(#inline.blocks({ "- example", "  ```svg", "  " .. svg, "  ```" }) == 0)
-	assert(#inline.blocks({ "```svg", svg }) == 0)
-	assert(
-		#inline.blocks({ "```svg", svg, "```", "```drawio", "<mxfile/>", "```" }) == 0,
-		"Fenced code must remain source by default"
-	)
+
+	-- Bounded cache_png idempotency & sibling .mmd exclusion.
 	local cached = plugin.cache_png(temp .. "/diagrams/test.png")
 	for _ = 1, 100 do
 		assert(plugin.cache_png(cached) == cached, "Cache paths must be idempotent")
 	end
 	assert(#vim.fs.basename(cached) == 68, "Cache basename must have bounded length")
-	-- Mermaid SVG links must stay with MmdToImg's theme resolver.
 	write(temp .. "/diagrams/mermaid.svg", svg)
 	write(temp .. "/diagrams/mermaid.mmd", "flowchart LR; A-->B")
 	assert(not plugin.supported(temp .. "/diagrams/mermaid.svg"))
-	-- Saving a diagram should render without calling the public render function.
+
+	-- Saving a diagram should render automatically via BufWritePost.
 	local saved = temp .. "/saved.drawio"
 	vim.cmd.enew()
 	vim.api.nvim_buf_set_name(0, saved)
@@ -93,7 +89,8 @@ local ok, err = xpcall(function()
 	vim.cmd.bdelete()
 	vim.fn.delete(saved)
 	vim.fn.delete(plugin.output(saved))
-	-- Directory exclusions and standalone SVG policy.
+
+	-- Directory exclusions and standalone SVG policy in render_all.
 	vim.fn.mkdir(temp .. "/node_modules", "p")
 	write(temp .. "/node_modules/skip.drawio", "<mxfile/>")
 	write(temp .. "/outside.svg", svg)
@@ -106,7 +103,8 @@ local ok, err = xpcall(function()
 	end))
 	assert(not failure, failure)
 	assert(count == 3, "scan count: " .. tostring(count))
-	-- Actual editor lifecycle with a synthetic display backend.
+
+	-- Real Snacks attachment, resolver stability, and inline raw/fenced lifecycle.
 	local active, created = 0, 0
 	local placement_ranges = {}
 	local found = {}
@@ -156,63 +154,8 @@ local ok, err = xpcall(function()
 		assert(image.config.resolve(temp .. "/README.md", "diagrams/test.svg") == expected)
 	end
 	assert(resolver_calls == 101, "Resolver chain must remain constant after repeated attachment")
-	local examples = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(examples, 0, -1, false, {
-		"```markdown",
-		"![SVG](diagrams/test.svg)",
-		"```",
-		"````markdown",
-		"```svg",
-		svg,
-		"```",
-		"````",
-		"```svg",
-		svg,
-		"```",
-		svg,
-		"```mermaid",
-		"graph LR; A-->B",
-		"```",
-		"![Live](diagrams/test.svg)",
-		"```markdown",
-		"![Unclosed](diagrams/test.svg)",
-	})
-	vim.bo[examples].filetype = "markdown"
-	found = {
-		{ id = "example-link", type = "image", range = { 2, 0, 2, 30 } },
-		{ id = "nested-svg", type = "chart", range = { 5, 0, 7, 3 } },
-		{ id = "live-svg", type = "chart", range = { 9, 0, 11, 3 } },
-		{ id = "raw-svg", lang = "html", type = "image", range = { 12, 0, 12, #svg } },
-		{ id = "mermaid", type = "chart", range = { 13, 0, 15, 3 } },
-		{ id = "live-link", type = "image", range = { 16, 0, 16, 30 } },
-		{ id = "unclosed-link", type = "image", range = { 18, 0, 18, 30 } },
-	}
-	local filtered
-	image.doc.find(examples, function(matches)
-		filtered = matches
-	end)
-	assert(
-		#filtered == 2 and filtered[1].id == "mermaid" and filtered[2].id == "live-link",
-		"Code examples and duplicate raw SVG must be filtered without hiding live charts or links"
-	)
-	plugin.setup({ inline_svg = false })
-	image.doc.find(examples, function(matches)
-		filtered = matches
-	end)
-	assert(
-		#filtered == 4 and filtered[1].id == "live-svg" and filtered[4].id == "live-link",
-		"Link previews must still ignore code examples when inline rendering is disabled"
-	)
+
 	plugin.setup({ inline_svg = true, inline_fences = false })
-	image.doc.find(examples, function(matches)
-		filtered = matches
-	end)
-	assert(
-		#filtered == 2 and filtered[1].id == "mermaid" and filtered[2].id == "live-link",
-		"SVG fences must remain source by default, including native Snacks matches"
-	)
-	vim.api.nvim_buf_delete(examples, { force = true })
-	found = {}
 	vim.cmd.enew()
 	local buf = vim.api.nvim_get_current_buf()
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "```svg", svg, "```", "", svg })
@@ -224,28 +167,14 @@ local ok, err = xpcall(function()
 		"automatic raw SVG preview missing"
 	)
 	assert(placement_ranges[#placement_ranges][1] == 5, "Only raw SVG may get an inline placement")
-	assert(
-		#vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_create_namespace("drawiotoimg.fences"), 0, -1, {}) == 0,
-		"Fenced code must not be concealed"
-	)
 	local before = created
-	inline.update(buf)
+	plugin.ui.inline_preview:render(buf)
 	assert(created == before, "unchanged placement recreated")
-	local mode = vim.api.nvim_get_mode
-	vim.api.nvim_get_mode = function()
-		return { mode = "i" }
-	end
-	vim.api.nvim_win_set_cursor(0, { 5, 0 })
-	inline.visibility(buf)
-	assert(active == 0)
-	vim.api.nvim_get_mode = mode
-	inline.visibility(buf)
-	assert(active == 1)
 	plugin.setup({ inline_fences = true })
-	inline.update(buf)
+	plugin.ui.inline_preview:render(buf)
 	assert(active == 2, "Explicit fence opt-in must add a preview")
 	plugin.setup({ inline_fences = false })
-	inline.update(buf)
+	plugin.ui.inline_preview:render(buf)
 	assert(active == 1, "Disabling fence previews must reveal existing fences immediately")
 	plugin.setup({ inline_svg = false })
 	assert(active == 0)
@@ -253,8 +182,8 @@ local ok, err = xpcall(function()
 	vim.api.nvim_buf_delete(buf, { force = true })
 	package.loaded.snacks = nil
 end, debug.traceback)
-inline.stop()
+plugin.ui.inline_preview:stop()
 vim.fn.delete(temp, "rf")
 assert(ok, err)
-print("DrawioToImg: rendering, rollback, scanning, resolver, parsing and editor lifecycle passed")
+print("DrawioToImg smoke tests passed: BDD suite, rendering, rollback, scanning, resolver, and inline lifecycle")
 vim.cmd.qa({ bang = true })

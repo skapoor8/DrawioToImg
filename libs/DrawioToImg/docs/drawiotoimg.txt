@@ -1,21 +1,109 @@
-*drawiotoimg.txt*  Draw.io and SVG previews
+*drawiotoimg.txt*  Render Draw.io diagrams and inline SVG in Neovim
 
-DrawioToImg renders .drawio and .drawio.svg files beside their source as PNG.
-Plain .svg files in diagrams/ directories are also rendered automatically.
+DrawioToImg requires Neovim 0.10 or later, Draw.io Desktop for .drawio and
+.drawio.svg files, and rsvg-convert (librsvg) for plain and inline SVG.
 
-SETUP                                                   *drawiotoimg-setup*
-    require("drawiotoimg").setup({})
+SETUP                                                    *drawiotoimg-setup*
 
-Requires Neovim 0.10+, Draw.io Desktop for editable diagrams, and rsvg-convert
-for plain SVG. Snacks and a supported terminal provide optional previews.
+The plugin lives in libs/DrawioToImg inside the repository.
+Add that directory to 'runtimepath' before you call setup():
+>
+    vim.opt.runtimepath:append("/path/to/DrawioToImg/libs/DrawioToImg")
+    require("drawiotoimg").setup()
+<
+See the repository README for plugin-manager installation examples.
+Saving a .drawio or .drawio.svg file exports a PNG beside it. Plain .svg files
+inside diagrams/ directories (without a sibling .mmd source) also export
+automatically.
 
-COMMANDS                                                *drawiotoimg-commands*
-:DrawioToImg [file]       Export the current or selected diagram.
-:DrawioToImgAll [dir]     Export supported files beneath dir or the Git root.
+COMMANDS                                              *drawiotoimg-commands*
 
-Raw SVG outside code fences renders in Markdown. Code fences stay visible
-by default; set inline_fences = true to preview svg/drawio fences. Insert
-mode within a preview reveals source. See README.md for configuration,
-installation, output names, supported SVG features and examples.
+:DrawioToImg [file]                                         *:DrawioToImg*
+    Export the current file or the specified .drawio/.svg file to PNG.
 
- vim:tw=78:ts=8:ft=help:norl:
+:DrawioToImgAll [directory]                              *:DrawioToImgAll*
+    Export supported diagrams beneath the directory, Git root, or current
+    directory. Skip .git, node_modules, target, .cache, and symbolic links.
+
+CONFIGURATION                                           *drawiotoimg-config*
+>
+    require("drawiotoimg").setup({
+        command = "drawio",
+        svg_command = "rsvg-convert",
+        auto_render = true,
+        snacks = true,
+        inline_svg = true,
+        inline_fences = false,
+        scale = 2,
+        max_png_rgba = 12 * 1024 * 1024,
+        max_png_dimension = 2400,
+        inline_max_png_rgba = 4 * 1024 * 1024,
+        inline_max_png_dimension = 1600,
+        max_concurrency = 3,
+        timeout = 120000,
+        -- inline_source_visible = function(buf, first, last) return nil end,
+    })
+<
+On macOS, command = "drawio" falls back automatically to
+/Applications/draw.io.app/Contents/MacOS/draw.io when drawio is not on PATH.
+Arguments are passed directly without a shell. Set auto_render = false to
+disable exporting on save. Scale sets the PNG zoom/scale multiplier.
+max_png_rgba and max_png_dimension clamp standalone SVG exports;
+inline_max_png_rgba and inline_max_png_dimension apply tighter terminal-safe
+limits to inline previews. max_concurrency bounds parallel render workers
+(default 3). Timeout is milliseconds per CLI command. Failed renders validate
+and roll back staged outputs so existing PNGs stay intact.
+
+SNACKS INTEGRATION                                      *drawiotoimg-snacks*
+
+DrawioToImg detects Snacks and enables image previews automatically.
+No additional Snacks configuration is needed. Existing resolvers (including
+MmdToImg) remain available for other image sources, and .svg files with a
+sibling .mmd file remain owned by MmdToImg. Set snacks = false to disable
+automatic integration.
+
+Raw <svg>...</svg> elements outside code fences render inline automatically.
+Code fences remain visible as source by default; set inline_fences = true to
+preview top-level svg and drawio fences. Owned blocks and fenced code examples
+bypass Snacks.image.doc._img so Snacks does not write duplicate cache files to
+disk.
+
+By default, inline previews appear in normal mode, even with the cursor inside
+a block. Enter Insert mode inside a block to edit its source; return to normal
+mode to restore the preview. Only the edited block toggles while untouched
+sibling blocks stay mounted. Opening Markdown, scrolling, editing, external
+reloads (FileChangedShellPost, FocusGained, or require("drawiotoimg").refresh()),
+and colorscheme/background changes refresh previews without a command.
+
+Active placements are windowed to the visible viewport plus a margin updated
+on WinScrolled, unmounting off-screen blocks to bound terminal image memory.
+Visible blocks are prioritized in the parallel render queue. Failed inline
+renders display DrawioToImgError virtual lines without concealing source. The
+Markdown buffer source is never modified. Window conceal settings are restored
+when editing source or disabling previews.
+
+An optional inline_source_visible(buf, first, last) callback overrides the
+default visibility policy. Block line numbers are one-based and inclusive.
+Return true for source, false for preview, or nil for the default policy.
+
+Unchanged refreshes preserve image placements rather than rebuilding them. On
+Neovim 0.11.4+, inline previews guard CTRL-Y and upward mouse scrolling
+against Neovim's conceal_lines/virtual-line scrolling loop. Existing user
+mappings stay intact, Snacks scroll animations pause only while inline
+previews are mounted, and previous settings return when previews close.
+
+Set inline_svg = false to disable inline replacements while keeping link
+previews and fenced example filtering active.
+
+ARCHITECTURE                                      *drawiotoimg-architecture*
+
+Lua modules under libs/DrawioToImg/lua/drawiotoimg/ follow strict one-way
+layers enforced by tests/syntax.lua:
+- config.lua: defaults, validation, and excluded directories.
+- utils/: pure stateless helpers (diagram, fence, outputs, png, resolver).
+- services/: Service.define workers (service, render_service, snacks_service).
+- ui/: Component.define buffer components (component, inline_preview,
+  inline_view, scroll_guard).
+- init.lua: public API facade, commands, autocmds, vim.notify, and wiring.
+
+vim:tw=78:ts=4:ft=help:norl:

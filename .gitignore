@@ -4,3 +4,4 @@ doc/tags
 libs/DrawioToImg/docs/tags
 node_modules/
 *.tmp
+e2e/DrawioToImg/outputs/
