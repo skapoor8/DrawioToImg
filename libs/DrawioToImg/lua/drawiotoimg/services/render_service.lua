@@ -26,7 +26,9 @@ local function execute_job(self, job, finish)
 	local function done(err)
 		vim.fn.delete(temp, "rf")
 		if err then
-			self:emit("error", err)
+			if not job.silent then
+				self:emit("error", err)
+			end
 		else
 			self:emit("rendered", job.path)
 		end
@@ -137,12 +139,18 @@ return Service.define({
 				job = {
 					path = path,
 					priority = opts.priority == true,
+					silent = opts.silent == true,
 					callbacks = {},
 				}
 				self.state.pending[path] = job
 				insert_by_priority(self.state.queue, job)
-			elseif opts.priority == true then
-				promote_job(self.state.queue, job)
+			else
+				if opts.priority == true then
+					promote_job(self.state.queue, job)
+				end
+				if opts.silent ~= true then
+					job.silent = false
+				end
 			end
 			job.settings = settings
 			if callback then

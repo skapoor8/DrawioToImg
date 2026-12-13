@@ -267,17 +267,35 @@ describe('Given a Markdown buffer with inline raw SVG and fenced examples', () =
       beforeFixSnapshot = await captureBufferSnapshot(editor, [])
     })
 
-    it('should display formatted DrawioToImgError virtual lines without concealing source or placing an image', async () => {
+    it('should display formatted DrawioToImgError virtual lines and selectable diagnostics without toast spam', async () => {
       // Arrange
       const editor = getEditor()
 
       // Act
       const placements = await getActivePlacements(editor)
       const fenceMarks = await getFenceMarkCount(editor)
+      const notices = await getNotices(editor)
+      const diagCount = await editor.lua<number>('return #vim.diagnostic.get(0)')
+      const floatInfo = await editor.lua<{ opened: boolean; focusable: boolean; text: string }>(`
+        vim.api.nvim_win_set_cursor(0, { 4, 0 })
+        local win, err_buf = require("drawiotoimg").show_error()
+        if not win or not err_buf then
+          return { opened = false, focusable = false, text = "" }
+        end
+        local cfg = vim.api.nvim_win_get_config(win)
+        local text = table.concat(vim.api.nvim_buf_get_lines(err_buf, 0, -1, false), "\\n")
+        vim.api.nvim_win_close(win, true)
+        return { opened = true, focusable = cfg.focusable == true, text = text }
+      `)
 
       // Assert
       expect(placements).toEqual([])
       expect(fenceMarks).toBe(0)
+      expect(notices).toEqual([])
+      expect(diagCount).toBe(1)
+      expect(floatInfo.opened).toBe(true)
+      expect(floatInfo.focusable).toBe(true)
+      expect(floatInfo.text.length).toBeGreaterThan(0)
       expect(initialErrorLines[0]).toContain('DrawioToImg: Diagram render failed')
       expect(beforeFixSnapshot).toContain('<svg xmlns=')
       expect(beforeFixSnapshot).toContain('! DrawioToImg: Diagram render failed')
@@ -334,6 +352,7 @@ describe('Given a Markdown buffer with inline raw SVG and fenced examples', () =
 
       // Assert
       expect(await getErrorLines(editor)).toEqual([])
+      expect(await editor.lua<number>('return #vim.diagnostic.get(0)')).toBe(0)
       expect(afterFixSnapshot).toContain('[INLINE IMAGE: diagram-1.png')
       expect(afterFixSnapshot).not.toContain('! DrawioToImg: Diagram render failed')
       const { dir, diagrams } = saveRenderedArtifacts(

@@ -27,6 +27,14 @@ function M.cache_png(path)
 	return cached
 end
 
+function M.source_signature(path)
+	local stat = uv.fs_stat(path)
+	if not stat or stat.type ~= "file" then
+		return nil
+	end
+	return stat.mtime.sec .. ":" .. stat.mtime.nsec .. ":" .. stat.size
+end
+
 -- Only claim supported Draw.io/SVG source files; other resolvers (including MmdToImg) retain ownership.
 function M.resolve(file, src, on_stale)
 	if type(src) ~= "string" or src:match("^%a[%w+.-]*:") or src:sub(1, 2) == "//" then
@@ -47,7 +55,8 @@ function M.resolve(file, src, on_stale)
 			)
 		)
 	if is_stale and type(on_stale) == "function" then
-		on_stale(path)
+		local source_sig = source and (source.mtime.sec .. ":" .. source.mtime.nsec .. ":" .. source.size) or nil
+		on_stale(path, source_sig)
 	end
 	if not stat then
 		return nil

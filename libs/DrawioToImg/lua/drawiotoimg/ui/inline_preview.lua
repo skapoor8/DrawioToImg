@@ -306,8 +306,16 @@ local InlinePreview = Component.define({
 					return
 				end
 				if err then
-					local formatted = type(err) == "table" and err or fence.format_error(err)
-					s.render_errors[source_path] = formatted
+					local entry
+					if type(err) == "table" and err.lines then
+						entry = err
+					elseif type(err) == "table" then
+						entry = { lines = err, raw = table.concat(err, "\n") }
+					else
+						local raw = tostring(err)
+						entry = { lines = fence.format_error(raw), raw = raw }
+					end
+					s.render_errors[source_path] = entry
 					if
 						tick ~= vim.api.nvim_buf_get_changedtick(buf)
 						or theme ~= vim.o.background
@@ -322,7 +330,8 @@ local InlinePreview = Component.define({
 						kind = "error",
 						id = target.id,
 						block = block,
-						error_lines = formatted,
+						error_lines = entry.lines,
+						raw_error = entry.raw,
 					})
 					return
 				end
@@ -366,7 +375,7 @@ local InlinePreview = Component.define({
 						for _, callback in ipairs(callbacks) do
 							callback(err)
 						end
-					end, snapshot, { priority = target.in_core })
+					end, snapshot, { priority = target.in_core, silent = true })
 				end
 			end
 		end
@@ -382,6 +391,10 @@ local InlinePreview = Component.define({
 
 		bounds = function(self, buf)
 			return self.state.view:bounds(buf)
+		end,
+
+		open_error = function(self, buf, row)
+			return self.state.view:open_error_float(buf, row)
 		end,
 
 		filter = function(self, buf, matches)

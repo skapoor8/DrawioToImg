@@ -96,6 +96,45 @@ bdd.describe("Given SnacksService attachment, resolver chaining, and stale-link 
 		end
 	)
 
+	bdd.it(
+		"when a stale resolve fails, then unchanged refreshes do not retry until the file changes or clear_failure runs",
+		function()
+			-- Arrange
+			local svg_path = temp .. "/diagrams/broken.svg"
+			helpers.write_text(svg_path, helpers.SAMPLE_SVG)
+			local stale_triggers = 0
+			local service = SnacksService.new({
+				get_options = function()
+					return config.merge(nil, {})
+				end,
+				on_stale = function(_, done)
+					stale_triggers = stale_triggers + 1
+					done("Renderer failed (exit 1)")
+				end,
+			})
+
+			-- Act 1: initial failure then repeated refreshes on unchanged file
+			service:resolve(temp .. "/README.md", "diagrams/broken.svg")
+			service:resolve(temp .. "/README.md", "diagrams/broken.svg")
+			service:resolve(temp .. "/README.md", "diagrams/broken.svg")
+			local after_unchanged = stale_triggers
+
+			-- Act 2: file content changes on disk -> retries once
+			helpers.write_text(svg_path, helpers.SAMPLE_SVG .. "<!-- updated -->")
+			service:resolve(temp .. "/README.md", "diagrams/broken.svg")
+			local after_file_change = stale_triggers
+
+			-- Act 3: clear_failure resets backoff explicitly
+			service:clear_failure(vim.fs.normalize(svg_path))
+			service:resolve(temp .. "/README.md", "diagrams/broken.svg")
+
+			-- Assert
+			assert(after_unchanged == 1, "Failed linked diagram must not retry on every refresh")
+			assert(after_file_change == 2, "Edited source file must trigger a fresh render attempt")
+			assert(stale_triggers == 3, "clear_failure must permit retry")
+		end
+	)
+
 	bdd.it("when get_snacks returns nil, then attach is a safe no-op without falling back to package.loaded", function()
 		-- Arrange
 		local prev = package.loaded["snacks"]

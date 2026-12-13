@@ -9,6 +9,30 @@ local function ensure_error_hl()
 end
 
 ensure_error_hl()
+vim.diagnostic.config({ virtual_text = false, signs = false, underline = false }, errors_ns)
+
+local function sync_diagnostics(buf, state)
+	if not vim.api.nvim_buf_is_valid(buf) then
+		return
+	end
+	local diagnostics = {}
+	for _, entry in pairs(state.blocks) do
+		if entry.kind == "error" then
+			diagnostics[#diagnostics + 1] = {
+				lnum = math.max(0, entry.first - 1),
+				end_lnum = math.max(0, entry.last - 1),
+				col = 0,
+				severity = vim.diagnostic.severity.ERROR,
+				source = "DrawioToImg",
+				message = entry.raw_error or table.concat(entry.error_lines or {}, "\n"),
+			}
+		end
+	end
+	table.sort(diagnostics, function(a, b)
+		return a.lnum < b.lnum
+	end)
+	vim.diagnostic.set(errors_ns, buf, diagnostics)
+end
 
 local function compute_bounds(buf)
 	local width, height = 80, 40
@@ -93,6 +117,7 @@ local function remove_block_entry(buf, state, id)
 	if not has_image_blocks(state) then
 		restore_conceal(state)
 	end
+	sync_diagnostics(buf, state)
 end
 
 local InlineView = Component.define({
@@ -111,10 +136,12 @@ local InlineView = Component.define({
 		local existing = state.blocks[id]
 
 		if props.kind == "error" then
+			local raw_error = props.raw_error or table.concat(props.error_lines or {}, "\n")
 			if
 				existing
 				and existing.kind == "error"
 				and existing.last == props.block.last
+				and existing.raw_error == raw_error
 				and vim.deep_equal(existing.error_lines, props.error_lines)
 			then
 				return existing.error_mark
@@ -134,8 +161,10 @@ local InlineView = Component.define({
 				first = props.block.first,
 				last = props.block.last,
 				error_lines = vim.deepcopy(props.error_lines),
+				raw_error = raw_error,
 				error_mark = mark_id,
 			}
+			sync_diagnostics(buf, state)
 			return mark_id
 		end
 
@@ -210,6 +239,7 @@ local InlineView = Component.define({
 		if vim.api.nvim_buf_is_valid(buf) then
 			vim.api.nvim_buf_clear_namespace(buf, fences_ns, 0, -1)
 			vim.api.nvim_buf_clear_namespace(buf, errors_ns, 0, -1)
+			vim.diagnostic.reset(errors_ns, buf)
 		end
 	end,
 	methods = {
@@ -243,6 +273,64 @@ local InlineView = Component.define({
 		has_images = function(self, buf)
 			local state = self:get_state(buf)
 			return state ~= nil and has_image_blocks(state)
+		end,
+
+		open_error_float = function(self, buf, row)
+			local state = self:get_state(buf)
+			if not state then
+				return false, "No DrawioToImg inline errors in this buffer"
+			end
+			local target, best_dist
+			for _, entry in pairs(state.blocks) do
+				if entry.kind == "error" then
+					if row and row >= entry.first and row <= entry.last then
+						target = entry
+						break
+					end
+					local dist = row and math.min(math.abs(row - entry.first), math.abs(row - entry.last)) or 0
+					if not target or dist < best_dist then
+						target, best_dist = entry, dist
+					end
+				end
+			end
+			if not target then
+				return false, "No DrawioToImg inline errors in this buffer"
+			end
+			local text = target.raw_error or table.concat(target.error_lines or {}, "\n")
+			local lines = vim.split(text, "\n", { plain = true })
+			local max_len = 32
+			for _, line in ipairs(lines) do
+				max_len = math.max(max_len, vim.fn.strdisplaywidth(line))
+			end
+			local width = math.min(math.max(40, max_len + 2), math.max(40, vim.o.columns - 8))
+			local height = math.min(math.max(1, #lines), math.max(4, vim.o.lines - 6))
+			local err_buf = vim.api.nvim_create_buf(false, true)
+			vim.api.nvim_buf_set_lines(err_buf, 0, -1, false, lines)
+			vim.bo[err_buf].buftype = "nofile"
+			vim.bo[err_buf].bufhidden = "wipe"
+			vim.bo[err_buf].modifiable = false
+			vim.bo[err_buf].filetype = "text"
+			local win = vim.api.nvim_open_win(err_buf, true, {
+				relative = "cursor",
+				row = 1,
+				col = 0,
+				width = width,
+				height = height,
+				style = "minimal",
+				border = "rounded",
+				title = " DrawioToImg Error ",
+				title_pos = "left",
+				focusable = true,
+			})
+			vim.wo[win].wrap = true
+			for _, key in ipairs({ "q", "<Esc>" }) do
+				vim.keymap.set("n", key, function()
+					if vim.api.nvim_win_is_valid(win) then
+						vim.api.nvim_win_close(win, true)
+					end
+				end, { buffer = err_buf, silent = true, desc = "DrawioToImg: close error float" })
+			end
+			return true, win, err_buf
 		end,
 	},
 })

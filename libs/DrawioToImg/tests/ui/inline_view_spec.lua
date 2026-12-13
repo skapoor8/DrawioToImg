@@ -126,7 +126,7 @@ bdd.describe("Given InlineView per-block placements, conceals, and error virtual
 	)
 
 	bdd.it(
-		"when rendering an error block, then DrawioToImgError virtual lines appear without concealing source",
+		"when rendering an error block, then DrawioToImgError virtual lines, diagnostics, and focusable float work",
 		function()
 			-- Act
 			view:render(buf, {
@@ -134,7 +134,15 @@ bdd.describe("Given InlineView per-block placements, conceals, and error virtual
 				id = "err",
 				block = { first = 2, last = 2, fenced = false },
 				error_lines = { "DrawioToImg: Diagram render failed", "Malformed XML" },
+				raw_error = "Malformed XML\nLine 2: unexpected EOF",
 			})
+			local diags = vim.diagnostic.get(buf)
+			local opened, win, err_buf = view:open_error_float(buf, 2)
+			local float_lines = opened and vim.api.nvim_buf_get_lines(err_buf, 0, -1, false) or {}
+			local focusable = opened and vim.api.nvim_win_get_config(win).focusable or false
+			if opened and vim.api.nvim_win_is_valid(win) then
+				vim.api.nvim_win_close(win, true)
+			end
 
 			-- Assert
 			local errs = helpers.read_error_lines(buf)
@@ -143,6 +151,14 @@ bdd.describe("Given InlineView per-block placements, conceals, and error virtual
 			assert(errs[2] == "  Malformed XML")
 			assert(helpers.fence_mark_count(buf) == 0)
 			assert(not view:has_images(buf))
+			assert(#diags == 1 and diags[1].source == "DrawioToImg")
+			assert(diags[1].message:find("unexpected EOF", 1, true))
+			assert(opened and focusable)
+			assert(vim.deep_equal(float_lines, { "Malformed XML", "Line 2: unexpected EOF" }))
+
+			-- Cleanup clears diagnostics
+			view:remove_block(buf, "err")
+			assert(#vim.diagnostic.get(buf) == 0)
 		end
 	)
 end)

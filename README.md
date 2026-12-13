@@ -96,6 +96,7 @@ The plugin provides these commands:
 
 - `:DrawioToImg [file]` renders the current file or a selected `.drawio`/`.svg` file.
 - `:DrawioToImgAll [directory]` renders supported diagrams below a selected directory, the Git root, or the current directory. It skips `.git`, `node_modules`, `target`, `.cache`, and symbolic links.
+- `:DrawioToImgError` opens a focusable, selectable floating window with the full error text for the inline diagram error at or nearest the cursor.
 
 ## Inline SVG and Draw.io blocks
 
@@ -124,7 +125,7 @@ Raw SVG supports both multiline and single-line elements. Start the opening `<sv
 
 For raw SVG (and fenced diagrams when opted in), the PNG visually replaces the source in normal mode. Enter Insert mode inside a block to edit its source; return to normal mode to restore the preview. Only the edited block toggles while untouched sibling blocks stay mounted. Opening Markdown, scrolling, editing, external reloads (`FileChangedShellPost`, `FocusGained`, or `require("drawiotoimg").refresh()`), and colorscheme or `background` changes refresh previews without a command. Inline images live in Neovim's configuration-aware cache (`stdpath("cache") .. "/drawiotoimg/inline"`). No links or generated files are inserted into Markdown. Inline detection does not require Treesitter.
 
-To stay responsive and avoid exhausting terminal or Snacks image storage on multi-diagram documents, inline previews window active placements to the visible viewport (plus a margin updated on `WinScrolled`), unmount off-screen blocks, prioritize visible diagrams at the front of the parallel render queue, clamp SVG zoom using tighter inline limits (`inline_max_png_rgba` and `inline_max_png_dimension`), and bypass `Snacks.image.doc._img` for owned blocks and fenced examples so Snacks does not write duplicate cache files to disk. Failed inline renders display formatted `DrawioToImgError` virtual lines without concealing the source.
+To stay responsive and avoid exhausting terminal or Snacks image storage on multi-diagram documents, inline previews window active placements to the visible viewport (plus a margin updated on `WinScrolled`), unmount off-screen blocks, prioritize visible diagrams at the front of the parallel render queue, clamp SVG zoom using tighter inline limits (`inline_max_png_rgba` and `inline_max_png_dimension`), and bypass `Snacks.image.doc._img` for owned blocks and fenced examples so Snacks does not write duplicate cache files to disk. Failed inline renders stay silent (no notification toasts), display formatted `DrawioToImgError` virtual lines without concealing the source, and publish the full error as a Neovim diagnostic (selectable via `vim.diagnostic.open_float()`, `<leader>cd`, or `:DrawioToImgError`). Failed linked renders back off until the source file changes on disk so focus or scroll refreshes do not spam error toasts.
 
 An optional `inline_source_visible(buf, first, last)` callback controls visibility for each block. The block line numbers are one-based and inclusive. Return `true` to show source, `false` to show the preview, or `nil` to use the default editing policy.
 

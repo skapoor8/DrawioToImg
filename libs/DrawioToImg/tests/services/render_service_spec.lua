@@ -164,6 +164,41 @@ bdd.describe("Given RenderService bounded concurrency, priority queue, and atomi
 	)
 
 	bdd.it(
+		"when silent = true is passed, then render failure invokes callback without emitting an error toast event",
+		function()
+			-- Arrange
+			local svg_path = temp .. "/diagrams/silent-fail.svg"
+			helpers.write_text(svg_path, helpers.SAMPLE_SVG)
+			local emitted_errors = {}
+			local service = RenderService.new({
+				get_settings = function()
+					return config.merge(nil, {})
+				end,
+				on_error = function(err)
+					emitted_errors[#emitted_errors + 1] = err
+				end,
+				system = function(_, _, cb)
+					cb({ code = 1, stdout = "", stderr = "bad svg" })
+				end,
+			})
+			local done, got_err = false, nil
+
+			-- Act
+			service:render(svg_path, function(err)
+				got_err = err
+				done = true
+			end, nil, { silent = true })
+			assert(vim.wait(2000, function()
+				return done
+			end))
+
+			-- Assert
+			assert(got_err and got_err:find("bad svg", 1, true))
+			assert(#emitted_errors == 0, "Silent inline render must not emit toast errors")
+		end
+	)
+
+	bdd.it(
 		"when scanning with render_all, then excluded directories, outside SVGs, and Mermaid SVGs are skipped",
 		function()
 			-- Arrange

@@ -49,7 +49,8 @@ local render_service = RenderService.new({
 	on_error = function(err)
 		vim.notify("DrawioToImg: " .. err, vim.log.levels.ERROR)
 	end,
-	on_rendered = function()
+	on_rendered = function(path)
+		snacks_service:clear_failure(path)
 		snacks_service:refresh()
 	end,
 })
@@ -117,6 +118,17 @@ function M.render_all(dir, callback)
 	render_service:render_all(dir, callback)
 end
 
+function M.show_error(buf, row)
+	buf = buf or vim.api.nvim_get_current_buf()
+	row = row or vim.api.nvim_win_get_cursor(0)[1]
+	local ok, win_or_msg, err_buf = inline_preview:open_error(buf, row)
+	if not ok then
+		vim.notify("DrawioToImg: " .. tostring(win_or_msg), vim.log.levels.INFO)
+		return nil
+	end
+	return win_or_msg, err_buf
+end
+
 function M.setup(opts)
 	options = Config.merge(options, opts)
 	if not options.snacks then
@@ -132,6 +144,9 @@ function M.setup(opts)
 			end
 		end)
 	end, { nargs = "?", complete = "dir", force = true })
+	vim.api.nvim_create_user_command("DrawioToImgError", function()
+		M.show_error()
+	end, { desc = "Open focusable float for the DrawioToImg inline error at cursor", force = true })
 	local group = vim.api.nvim_create_augroup("DrawioToImg", { clear = true })
 	if options.auto_render then
 		vim.api.nvim_create_autocmd("BufWritePost", {

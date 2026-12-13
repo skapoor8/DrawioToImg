@@ -9,18 +9,35 @@ return Service.define({
 			resolver = nil,
 			backend = nil,
 			resolving = {},
+			failed = {},
 		}
 	end,
 	methods = {
+		clear_failure = function(self, path)
+			if path then
+				self.state.failed[path] = nil
+			else
+				self.state.failed = {}
+			end
+		end,
+
 		resolve = function(self, file, src)
-			return resolver.resolve(file, src, function(path)
+			return resolver.resolve(file, src, function(path, source_sig)
 				if self.state.resolving[path] then
+					return
+				end
+				if source_sig and self.state.failed[path] == source_sig then
 					return
 				end
 				if type(self.deps.on_stale) == "function" then
 					self.state.resolving[path] = true
-					self.deps.on_stale(path, function()
+					self.deps.on_stale(path, function(err)
 						self.state.resolving[path] = nil
+						if err then
+							self.state.failed[path] = source_sig or true
+						else
+							self.state.failed[path] = nil
+						end
 					end)
 				end
 			end)

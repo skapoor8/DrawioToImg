@@ -25,6 +25,10 @@ COMMANDS                                              *drawiotoimg-commands*
     Export supported diagrams beneath the directory, Git root, or current
     directory. Skip .git, node_modules, target, .cache, and symbolic links.
 
+:DrawioToImgError                                      *:DrawioToImgError*
+    Open a focusable, selectable floating window with the full error output
+    for the inline diagram error at or nearest the cursor.
+
 CONFIGURATION                                           *drawiotoimg-config*
 >
     require("drawiotoimg").setup({
@@ -78,9 +82,13 @@ and colorscheme/background changes refresh previews without a command.
 Active placements are windowed to the visible viewport plus a margin updated
 on WinScrolled, unmounting off-screen blocks to bound terminal image memory.
 Visible blocks are prioritized in the parallel render queue. Failed inline
-renders display DrawioToImgError virtual lines without concealing source. The
-Markdown buffer source is never modified. Window conceal settings are restored
-when editing source or disabling previews.
+renders stay silent (no vim.notify toasts), display DrawioToImgError virtual
+lines without concealing source, and publish the full error as a buffer
+diagnostic (selectable via vim.diagnostic.open_float() or :DrawioToImgError).
+Failed linked diagram renders back off until the source file changes on disk
+so focus or scroll refreshes do not repeat error toasts. The Markdown buffer
+source is never modified. Window conceal settings are restored when editing
+source or disabling previews.
 
 An optional inline_source_visible(buf, first, last) callback overrides the
 default visibility policy. Block line numbers are one-based and inclusive.
